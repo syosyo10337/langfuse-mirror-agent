@@ -1,21 +1,16 @@
 import { trace } from "@opentelemetry/api";
 import type {
+  CriticOutput,
   ExtractedFinding,
+  GeneratorOutput,
   LLMClient,
-  ModuleResult,
-  SecurityCategory,
+  Question,
+  QuestionResult,
 } from "../types.js";
 
 const tracer = trace.getTracer("langfuse-mirror-agent");
 
-const CATEGORY_DESCRIPTIONS: Record<SecurityCategory, string> = {
-  "access-mgmt": "認証・アクセス管理（MFA、SSO、RBAC、退職者アクセス遮断 等）",
-  "data-protect": "データ保護（暗号化、鍵管理、データ最小化、漏洩防止 等）",
-  "incident-resp":
-    "インシデント対応・BCP（検知、報告フロー、復旧手順、訓練 等）",
-};
-
-const EXTRACT_SCHEMA = {
+const GENERATOR_SCHEMA = {
   type: "OBJECT",
   properties: {
     findings: {
@@ -29,33 +24,24 @@ const EXTRACT_SCHEMA = {
         required: ["quotedText", "source"],
       },
     },
-  },
-  required: ["findings"],
-};
-
-const SCORE_SCHEMA = {
-  type: "OBJECT",
-  properties: {
     score: { type: "INTEGER", minimum: 1, maximum: 5 },
     confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
     rationale: { type: "STRING" },
   },
-  required: ["score", "confidence", "rationale"],
+  required: ["findings", "score", "confidence", "rationale"],
 };
 
-export type EvaluateCategoryInput = {
-  llm: LLMClient;
-  category: SecurityCategory;
-  reportText: string;
+const CRITIC_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    hasIssues: { type: "BOOLEAN" },
+    feedback: { type: "STRING" },
+  },
+  required: ["hasIssues", "feedback"],
 };
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
-
-const toFiniteOr = (value: unknown, fallback: number): number => {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  return fallback;
-};
 
 const safeJsonParse = <T>(raw: string): T | null => {
   try {
@@ -71,80 +57,43 @@ const safeJsonParse = <T>(raw: string): T | null => {
   }
 };
 
-const runExtract = async (
-  llm: LLMClient,
-  category: SecurityCategory,
-  reportText: string,
-): Promise<ExtractedFinding[]> => {
-  const systemPrompt = [
-    "あなたはセキュリティ専門家です。",
-    `次のレポートから「${CATEGORY_DESCRIPTIONS[category]}」に関する記述を抽出してください。`,
-    "JSON で返却。schema: {\"findings\": [{\"quotedText\": string, \"source\": string}]}",
-  ].join("\n");
-
-  const raw = await llm.chat({
-    systemPrompt,
-    userPrompt: reportText,
-    responseSchema: EXTRACT_SCHEMA,
-  });
-
-  const parsed = safeJsonParse<{ findings: Array<{ quotedText: string; source: string }> }>(
-    raw,
-  );
-
-  if (!parsed?.findings) {
-    return [];
-  }
-
-  return parsed.findings.map((f) => ({
-    category,
-    quotedText: f.quotedText,
-    source: f.source,
-  }));
+const FALLBACK_GENERATOR: GeneratorOutput = {
+  findings: [],
+  score: 1,
+  confidence: 0.1,
+  rationale: "LLM 応答を解釈できませんでした",
 };
 
-const runScore = async (
-  llm: LLMClient,
-  category: SecurityCategory,
-  findings: ExtractedFinding[],
-): Promise<{ score: number; confidence: number; rationale: string }> => {
-  const systemPrompt = [
-    `あなたは ${CATEGORY_DESCRIPTIONS[category]} の評価専門家です。`,
-    "抽出された記述を 1-5 で評価してください。1=対策不十分、5=ベストプラクティス。",
-    "JSON で返却。schema: {\"score\": number, \"confidence\": number, \"rationale\": string}",
-  ].join("\n");
-
-  const userPrompt =
-    findings.length === 0
-      ? "（抽出された記述なし。エビデンスが無いため低スコア + 低信頼度で評価してください）"
-      : findings.map((f, i) => `${i + 1}. ${f.quotedText} (${f.source})`).join("\n");
-
-  const raw = await llm.chat({
-    systemPrompt,
-    userPrompt,
-    responseSchema: SCORE_SCHEMA,
-  });
-
+const normalizeGenerator = (raw: string): GeneratorOutput => {
   const parsed = safeJsonParse<{
-    score: unknown;
-    confidence: unknown;
-    rationale: unknown;
+    findings?: unknown;
+    score?: unknown;
+    confidence?: unknown;
+    rationale?: unknown;
   }>(raw);
+  if (!parsed) return FALLBACK_GENERATOR;
 
-  if (!parsed) {
-    return {
-      score: 1,
-      confidence: 0.1,
-      rationale: "LLM 応答を JSON として解釈できませんでした",
-    };
-  }
+  const findings: ExtractedFinding[] = Array.isArray(parsed.findings)
+    ? (parsed.findings as Array<{ quotedText?: unknown; source?: unknown }>)
+        .filter(
+          (f) =>
+            typeof f?.quotedText === "string" && typeof f?.source === "string",
+        )
+        .map((f) => ({
+          quotedText: f.quotedText as string,
+          source: f.source as string,
+        }))
+    : [];
 
-  const hasValidScore = typeof parsed.score === "number" && Number.isFinite(parsed.score);
+  const hasValidScore =
+    typeof parsed.score === "number" && Number.isFinite(parsed.score);
   const hasValidConfidence =
-    typeof parsed.confidence === "number" && Number.isFinite(parsed.confidence);
+    typeof parsed.confidence === "number" &&
+    Number.isFinite(parsed.confidence);
 
   return {
-    score: clamp(toFiniteOr(parsed.score, 1), 1, 5),
+    findings,
+    score: hasValidScore ? clamp(parsed.score as number, 1, 5) : 1,
     confidence:
       hasValidScore && hasValidConfidence
         ? clamp(parsed.confidence as number, 0, 1)
@@ -154,31 +103,110 @@ const runScore = async (
   };
 };
 
-export async function evaluateCategory(
-  input: EvaluateCategoryInput,
-): Promise<ModuleResult> {
-  const { llm, category, reportText } = input;
+const normalizeCritic = (raw: string): CriticOutput => {
+  const parsed = safeJsonParse<{ hasIssues?: unknown; feedback?: unknown }>(
+    raw,
+  );
+  if (!parsed) return { hasIssues: false, feedback: "" };
+  return {
+    hasIssues: parsed.hasIssues === true,
+    feedback: typeof parsed.feedback === "string" ? parsed.feedback : "",
+  };
+};
 
-  return tracer.startActiveSpan(`module.${category}`, async (moduleSpan) => {
+const runGenerator = async (
+  llm: LLMClient,
+  question: Question,
+  reportText: string,
+  previousAttempt?: GeneratorOutput,
+  criticFeedback?: string,
+): Promise<GeneratorOutput> => {
+  const systemPrompt = [
+    "あなたはセキュリティチェックシート評価者です。",
+    `設問: ${question.prompt}`,
+    `スコアリング基準: ${question.rubric}`,
+    "レポートから関連記述を抽出し、1-5 でスコアリングし、confidence と rationale を返してください。",
+    "JSON で返却。",
+  ]
+    .concat(
+      previousAttempt && criticFeedback
+        ? [
+            "",
+            "前回の評価:",
+            JSON.stringify(previousAttempt),
+            "",
+            "Critic からの指摘:",
+            criticFeedback,
+            "",
+            "指摘を反映して再評価してください。",
+          ]
+        : [],
+    )
+    .join("\n");
+
+  const raw = await llm.chat({
+    systemPrompt,
+    userPrompt: reportText,
+    responseSchema: GENERATOR_SCHEMA,
+  });
+
+  return normalizeGenerator(raw);
+};
+
+const runCritic = async (
+  llm: LLMClient,
+  question: Question,
+  candidate: GeneratorOutput,
+): Promise<CriticOutput> => {
+  const systemPrompt = [
+    "あなたはセキュリティ評価のレビュアーです。以下の評価をレビューし、問題があれば指摘してください。",
+    `設問: ${question.prompt}`,
+    `基準: ${question.rubric}`,
+    "観点: (1) 評価対象の記述が rubric と整合 (2) score と findings の不一致 (3) confidence が高すぎる/低すぎる",
+    "問題があれば hasIssues=true、無ければ false。feedback には具体的な指摘を 1-2 文で。",
+    "JSON で返却。",
+  ].join("\n");
+
+  const userPrompt = JSON.stringify(candidate);
+
+  const raw = await llm.chat({
+    systemPrompt,
+    userPrompt,
+    responseSchema: CRITIC_SCHEMA,
+  });
+
+  return normalizeCritic(raw);
+};
+
+export type EvaluateQuestionInput = {
+  llm: LLMClient;
+  question: Question;
+  reportText: string;
+};
+
+export async function evaluateQuestion(
+  input: EvaluateQuestionInput,
+): Promise<QuestionResult> {
+  const { llm, question, reportText } = input;
+
+  return tracer.startActiveSpan(`question.${question.id}`, async (qSpan) => {
     try {
-      moduleSpan.setAttribute("module.category", category);
-      moduleSpan.setAttribute("input.text_length", reportText.length);
-
-      moduleSpan.setAttribute(
+      qSpan.setAttribute("question.id", question.id);
+      qSpan.setAttribute("question.category", question.category);
+      qSpan.setAttribute(
         "langfuse.observation.input",
-        JSON.stringify({ category, reportText }),
+        JSON.stringify({ question, reportText }),
       );
 
-      const findings = await tracer.startActiveSpan(
-        `${category}.step1.extract`,
+      const initial = await tracer.startActiveSpan(
+        `${question.id}.generator`,
         async (span) => {
           try {
             span.setAttribute(
               "langfuse.observation.input",
-              JSON.stringify({ category, reportText }),
+              JSON.stringify({ question, reportText }),
             );
-            const result = await runExtract(llm, category, reportText);
-            span.setAttribute("findings.count", result.length);
+            const result = await runGenerator(llm, question, reportText);
             span.setAttribute(
               "langfuse.observation.output",
               JSON.stringify(result),
@@ -190,21 +218,20 @@ export async function evaluateCategory(
         },
       );
 
-      const scoring = await tracer.startActiveSpan(
-        `${category}.step2.score`,
+      const critic = await tracer.startActiveSpan(
+        `${question.id}.critic`,
         async (span) => {
           try {
             span.setAttribute(
               "langfuse.observation.input",
-              JSON.stringify({ category, findings }),
+              JSON.stringify(initial),
             );
-            const result = await runScore(llm, category, findings);
-            span.setAttribute("score", result.score);
-            span.setAttribute("confidence", result.confidence);
+            const result = await runCritic(llm, question, initial);
             span.setAttribute(
               "langfuse.observation.output",
               JSON.stringify(result),
             );
+            span.setAttribute("critic.has_issues", result.hasIssues);
             return result;
           } finally {
             span.end();
@@ -212,25 +239,65 @@ export async function evaluateCategory(
         },
       );
 
-      moduleSpan.setAttribute("module.score", scoring.score);
-      moduleSpan.setAttribute("module.confidence", scoring.confidence);
+      let final = initial;
+      let revised = false;
+      let criticFeedback: string | null = null;
 
-      const moduleResult = {
-        category,
-        findings,
-        score: scoring.score,
-        confidence: scoring.confidence,
-        rationale: scoring.rationale,
+      if (critic.hasIssues) {
+        criticFeedback = critic.feedback;
+        final = await tracer.startActiveSpan(
+          `${question.id}.revise`,
+          async (span) => {
+            try {
+              span.setAttribute(
+                "langfuse.observation.input",
+                JSON.stringify({
+                  previousAttempt: initial,
+                  criticFeedback: critic.feedback,
+                }),
+              );
+              const result = await runGenerator(
+                llm,
+                question,
+                reportText,
+                initial,
+                critic.feedback,
+              );
+              span.setAttribute(
+                "langfuse.observation.output",
+                JSON.stringify(result),
+              );
+              return result;
+            } finally {
+              span.end();
+            }
+          },
+        );
+        revised = true;
+      }
+
+      const questionResult: QuestionResult = {
+        questionId: question.id,
+        category: question.category,
+        findings: final.findings,
+        score: final.score,
+        confidence: final.confidence,
+        rationale: final.rationale,
+        criticFeedback,
+        revised,
       };
 
-      moduleSpan.setAttribute(
+      qSpan.setAttribute("question.score", questionResult.score);
+      qSpan.setAttribute("question.confidence", questionResult.confidence);
+      qSpan.setAttribute("question.revised", revised);
+      qSpan.setAttribute(
         "langfuse.observation.output",
-        JSON.stringify(moduleResult),
+        JSON.stringify(questionResult),
       );
 
-      return moduleResult;
+      return questionResult;
     } finally {
-      moduleSpan.end();
+      qSpan.end();
     }
   });
 }

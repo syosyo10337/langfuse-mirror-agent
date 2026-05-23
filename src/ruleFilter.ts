@@ -17,18 +17,30 @@ export function applyRuleFilter(input: RuleFilterInput): FilteredReport {
   const reviewItems: ReviewItem[] = [];
 
   for (const m of modules) {
-    if (m.confidence < confidenceThreshold) {
-      reviewItems.push({
-        category: m.category,
-        reason: `信頼度 ${m.confidence.toFixed(2)} が閾値 ${confidenceThreshold} 未満`,
-        confidence: m.confidence,
-      });
+    for (const q of m.questions) {
+      if (q.confidence < confidenceThreshold) {
+        reviewItems.push({
+          questionId: q.questionId,
+          category: m.category,
+          reason: `信頼度 ${q.confidence.toFixed(2)} が閾値 ${confidenceThreshold} 未満`,
+          confidence: q.confidence,
+        });
+      }
+      if (q.revised) {
+        reviewItems.push({
+          questionId: q.questionId,
+          category: m.category,
+          reason: `Critic 指摘により再評価: ${q.criticFeedback ?? ""}`,
+          confidence: q.confidence,
+        });
+      }
     }
   }
 
   if (crosscheck.needsReview) {
     for (const issue of crosscheck.inconsistencies) {
       reviewItems.push({
+        questionId: null,
         category: "access-mgmt",
         reason: issue,
         confidence: 0,
@@ -36,8 +48,14 @@ export function applyRuleFilter(input: RuleFilterInput): FilteredReport {
     }
   }
 
+  const allQuestionScores = modules.flatMap((m) =>
+    m.questions.map((q) => q.score),
+  );
   const finalScore =
-    modules.reduce((sum, m) => sum + m.score, 0) / modules.length;
+    allQuestionScores.length > 0
+      ? allQuestionScores.reduce((s, v) => s + v, 0) /
+        allQuestionScores.length
+      : 0;
 
   return {
     modules,

@@ -3,18 +3,46 @@ export type SecurityCategory =
   | "data-protect"
   | "incident-resp";
 
-export type ExtractedFinding = {
+export type Question = {
+  id: string;
   category: SecurityCategory;
+  prompt: string;
+  rubric: string;
+};
+
+export type ExtractedFinding = {
   quotedText: string;
   source: string;
 };
 
-export type ModuleResult = {
+export type GeneratorOutput = {
+  findings: ExtractedFinding[];
+  score: number;
+  confidence: number;
+  rationale: string;
+};
+
+export type CriticOutput = {
+  hasIssues: boolean;
+  feedback: string;
+};
+
+export type QuestionResult = {
+  questionId: string;
   category: SecurityCategory;
   findings: ExtractedFinding[];
   score: number;
   confidence: number;
   rationale: string;
+  criticFeedback: string | null;
+  revised: boolean;
+};
+
+export type ModuleResult = {
+  category: SecurityCategory;
+  questions: QuestionResult[];
+  aggregateScore: number;
+  aggregateConfidence: number;
 };
 
 export type CrosscheckResult = {
@@ -25,6 +53,7 @@ export type CrosscheckResult = {
 };
 
 export type ReviewItem = {
+  questionId: string | null;
   category: SecurityCategory;
   reason: string;
   confidence: number;
@@ -38,9 +67,10 @@ export type FilteredReport = {
   finalScore: number;
 };
 
-export type PipelineInput = {
+export type ChecksheetInput = {
   companyName: string;
   reportText: string;
+  questions: Question[];
 };
 
 export type LLMClient = {

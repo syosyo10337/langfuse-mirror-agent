@@ -12,13 +12,13 @@ export function crosscheckModuleResults(
 ): CrosscheckResult {
   const scores = modules.reduce(
     (acc, m) => {
-      acc[m.category] = m.score;
+      acc[m.category] = m.aggregateScore;
       return acc;
     },
     {} as Record<SecurityCategory, number>,
   );
 
-  const values = modules.map((m) => m.score);
+  const values = modules.map((m) => m.aggregateScore);
   const mean = values.reduce((s, v) => s + v, 0) / values.length;
   const scoreVariance =
     values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
@@ -29,18 +29,22 @@ export function crosscheckModuleResults(
     for (let j = i + 1; j < modules.length; j++) {
       const a = modules[i];
       const b = modules[j];
-      if (Math.abs(a.score - b.score) >= SCORE_GAP_THRESHOLD) {
+      if (
+        Math.abs(a.aggregateScore - b.aggregateScore) >= SCORE_GAP_THRESHOLD
+      ) {
         inconsistencies.push(
-          `${a.category} (${a.score}) と ${b.category} (${b.score}) のスコア差が大きい`,
+          `${a.category} (${a.aggregateScore.toFixed(2)}) と ${b.category} (${b.aggregateScore.toFixed(
+            2,
+          )}) の集約スコア差が大きい`,
         );
       }
     }
   }
 
   for (const m of modules) {
-    if (m.confidence < CONFIDENCE_FLOOR) {
+    if (m.aggregateConfidence < CONFIDENCE_FLOOR) {
       inconsistencies.push(
-        `${m.category} の信頼度 ${m.confidence.toFixed(2)} が低い`,
+        `${m.category} の集約信頼度 ${m.aggregateConfidence.toFixed(2)} が低い`,
       );
     }
   }

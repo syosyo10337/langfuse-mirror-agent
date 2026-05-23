@@ -4,7 +4,7 @@ import { config as loadEnv } from "dotenv";
 import { initInstrumentation } from "./instrumentation.js";
 import { createVertexAIClient } from "./llm.js";
 import { runPipeline } from "./pipeline.js";
-import type { PipelineInput } from "./types.js";
+import type { ChecksheetInput } from "./types.js";
 
 loadEnv();
 
@@ -24,7 +24,7 @@ const main = async () => {
     process.exit(1);
   }
 
-  const input: PipelineInput = JSON.parse(readFileSync(inputPath, "utf-8"));
+  const input: ChecksheetInput = JSON.parse(readFileSync(inputPath, "utf-8"));
 
   const baseUrl = required("LANGFUSE_BASE_URL").replace(/\/$/, "");
   const { shutdown } = initInstrumentation({
@@ -51,18 +51,35 @@ const main = async () => {
 
     console.log("\n=== Evaluation Report ===");
     console.log(`Company: ${input.companyName}`);
+    console.log(`Questions: ${input.questions.length}`);
     console.log(`Final Score: ${report.finalScore.toFixed(2)} / 5`);
     console.log(`Needs Human Review: ${report.needsHumanReview}`);
-    console.log("\nPer-Category Scores:");
+
+    console.log("\nPer-Module Aggregate:");
     for (const m of report.modules) {
       console.log(
-        `  - ${m.category}: ${m.score} (confidence: ${m.confidence.toFixed(2)})`,
+        `  - ${m.category}: aggregate=${m.aggregateScore.toFixed(2)} (confidence=${m.aggregateConfidence.toFixed(2)}, n=${m.questions.length})`,
       );
     }
+
+    console.log("\nPer-Question Detail:");
+    for (const m of report.modules) {
+      for (const q of m.questions) {
+        const flag = q.revised ? " (REVISED)" : "";
+        console.log(
+          `  - ${q.questionId} [${q.category}]: score=${q.score} conf=${q.confidence.toFixed(2)}${flag}`,
+        );
+        if (q.criticFeedback) {
+          console.log(`      critic: ${q.criticFeedback}`);
+        }
+      }
+    }
+
     if (report.reviewItems.length > 0) {
       console.log("\nReview Items:");
       for (const item of report.reviewItems) {
-        console.log(`  - [${item.category}] ${item.reason}`);
+        const id = item.questionId ?? "—";
+        console.log(`  - [${id} / ${item.category}] ${item.reason}`);
       }
     }
     console.log("\nFull JSON output:");
