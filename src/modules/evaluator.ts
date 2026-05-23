@@ -15,6 +15,34 @@ const CATEGORY_DESCRIPTIONS: Record<SecurityCategory, string> = {
     "インシデント対応・BCP（検知、報告フロー、復旧手順、訓練 等）",
 };
 
+const EXTRACT_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    findings: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          quotedText: { type: "STRING" },
+          source: { type: "STRING" },
+        },
+        required: ["quotedText", "source"],
+      },
+    },
+  },
+  required: ["findings"],
+};
+
+const SCORE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    score: { type: "INTEGER", minimum: 1, maximum: 5 },
+    confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+    rationale: { type: "STRING" },
+  },
+  required: ["score", "confidence", "rationale"],
+};
+
 export type EvaluateCategoryInput = {
   llm: LLMClient;
   category: SecurityCategory;
@@ -23,6 +51,11 @@ export type EvaluateCategoryInput = {
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
+
+const toFiniteOr = (value: unknown, fallback: number): number => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return fallback;
+};
 
 const safeJsonParse = <T>(raw: string): T | null => {
   try {
@@ -52,6 +85,7 @@ const runExtract = async (
   const raw = await llm.chat({
     systemPrompt,
     userPrompt: reportText,
+    responseSchema: EXTRACT_SCHEMA,
   });
 
   const parsed = safeJsonParse<{ findings: Array<{ quotedText: string; source: string }> }>(
@@ -88,12 +122,13 @@ const runScore = async (
   const raw = await llm.chat({
     systemPrompt,
     userPrompt,
+    responseSchema: SCORE_SCHEMA,
   });
 
   const parsed = safeJsonParse<{
-    score: number;
-    confidence: number;
-    rationale: string;
+    score: unknown;
+    confidence: unknown;
+    rationale: unknown;
   }>(raw);
 
   if (!parsed) {
@@ -104,10 +139,18 @@ const runScore = async (
     };
   }
 
+  const hasValidScore = typeof parsed.score === "number" && Number.isFinite(parsed.score);
+  const hasValidConfidence =
+    typeof parsed.confidence === "number" && Number.isFinite(parsed.confidence);
+
   return {
-    score: clamp(parsed.score, 1, 5),
-    confidence: clamp(parsed.confidence, 0, 1),
-    rationale: parsed.rationale ?? "",
+    score: clamp(toFiniteOr(parsed.score, 1), 1, 5),
+    confidence:
+      hasValidScore && hasValidConfidence
+        ? clamp(parsed.confidence as number, 0, 1)
+        : 0.2,
+    rationale:
+      typeof parsed.rationale === "string" ? parsed.rationale : "",
   };
 };
 

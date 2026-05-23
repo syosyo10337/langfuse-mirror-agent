@@ -89,4 +89,39 @@ describe("evaluateCategory", () => {
     expect(result.confidence).toBeLessThanOrEqual(0.2);
     expect(result.findings).toEqual([]);
   });
+
+  it("falls back when score field is missing from valid JSON", async () => {
+    const llm = mockLLM([
+      JSON.stringify({ findings: [] }),
+      JSON.stringify({ rationale: "理由だけ返ってきた" }),
+    ]);
+
+    const result = await evaluateCategory({
+      llm,
+      category: "data-protect",
+      reportText: "...",
+    });
+
+    expect(Number.isFinite(result.score)).toBe(true);
+    expect(Number.isFinite(result.confidence)).toBe(true);
+    expect(result.score).toBeGreaterThanOrEqual(1);
+    expect(result.score).toBeLessThanOrEqual(5);
+    expect(result.confidence).toBeLessThanOrEqual(0.3);
+  });
+
+  it("falls back when score is null in valid JSON", async () => {
+    const llm = mockLLM([
+      JSON.stringify({ findings: [] }),
+      JSON.stringify({ score: null, confidence: null, rationale: "" }),
+    ]);
+
+    const result = await evaluateCategory({
+      llm,
+      category: "incident-resp",
+      reportText: "...",
+    });
+
+    expect(Number.isFinite(result.score)).toBe(true);
+    expect(Number.isFinite(result.confidence)).toBe(true);
+  });
 });

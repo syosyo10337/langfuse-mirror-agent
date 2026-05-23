@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type Schema } from "@google/genai";
 import type { LLMClient } from "./types.js";
 
 export type VertexAIClientConfig = {
@@ -15,13 +15,14 @@ export function createVertexAIClient(config: VertexAIClientConfig): LLMClient {
   });
 
   return {
-    chat: async ({ systemPrompt, userPrompt }) => {
+    chat: async ({ systemPrompt, userPrompt, responseSchema }) => {
       const response = await ai.models.generateContent({
         model: config.model,
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         config: {
           systemInstruction: systemPrompt,
           responseMimeType: "application/json",
+          ...(responseSchema && { responseSchema: responseSchema as Schema }),
           temperature: 0.2,
         },
       });
