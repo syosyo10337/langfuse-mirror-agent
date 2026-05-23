@@ -26,8 +26,9 @@ const main = async () => {
 
   const input: PipelineInput = JSON.parse(readFileSync(inputPath, "utf-8"));
 
+  const baseUrl = required("LANGFUSE_BASE_URL").replace(/\/$/, "");
   const { shutdown } = initInstrumentation({
-    otlpEndpoint: required("LANGFUSE_OTLP_ENDPOINT"),
+    otlpEndpoint: `${baseUrl}/api/public/otel/v1/traces`,
     publicKey: required("LANGFUSE_PUBLIC_KEY"),
     secretKey: required("LANGFUSE_SECRET_KEY"),
     serviceName: env.OTEL_SERVICE_NAME ?? "langfuse-mirror-agent",
