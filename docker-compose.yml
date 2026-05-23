@@ -5,6 +5,10 @@ services:
       - .env
     environment:
       - NODE_ENV=production
+      # コンテナ内の ADC パス（gcloud CLI のデフォルト位置）
+      - GOOGLE_APPLICATION_CREDENTIALS=/gcp/adc.json
     volumes:
       - ./samples:/app/samples:ro
+      # ホストの ADC を read-only でマウント
+      - ${HOME}/.config/gcloud/application_default_credentials.json:/gcp/adc.json:ro
     command: ["pnpm", "start", "samples/sample-1.json"]

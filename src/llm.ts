@@ -1,21 +1,24 @@
 import { GoogleGenAI } from "@google/genai";
 import type { LLMClient } from "./types.js";
 
-export type GeminiClientConfig = {
-  apiKey: string;
+export type VertexAIClientConfig = {
+  project: string;
+  location: string;
   model: string;
 };
 
-export function createGeminiClient(config: GeminiClientConfig): LLMClient {
-  const ai = new GoogleGenAI({ apiKey: config.apiKey });
+export function createVertexAIClient(config: VertexAIClientConfig): LLMClient {
+  const ai = new GoogleGenAI({
+    vertexai: true,
+    project: config.project,
+    location: config.location,
+  });
 
   return {
     chat: async ({ systemPrompt, userPrompt }) => {
       const response = await ai.models.generateContent({
         model: config.model,
-        contents: [
-          { role: "user", parts: [{ text: userPrompt }] },
-        ],
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         config: {
           systemInstruction: systemPrompt,
           responseMimeType: "application/json",

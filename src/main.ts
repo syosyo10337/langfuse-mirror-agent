@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { argv, env } from "node:process";
 import { config as loadEnv } from "dotenv";
 import { initInstrumentation } from "./instrumentation.js";
-import { createGeminiClient } from "./llm.js";
+import { createVertexAIClient } from "./llm.js";
 import { runPipeline } from "./pipeline.js";
 import type { PipelineInput } from "./types.js";
 
@@ -34,8 +34,9 @@ const main = async () => {
     serviceVersion: env.OTEL_SERVICE_VERSION ?? "0.1.0",
   });
 
-  const llm = createGeminiClient({
-    apiKey: required("GEMINI_API_KEY"),
+  const llm = createVertexAIClient({
+    project: required("GOOGLE_CLOUD_PROJECT"),
+    location: env.GOOGLE_CLOUD_LOCATION ?? "us-central1",
     model: env.GEMINI_MODEL ?? "gemini-2.0-flash-001",
   });
 

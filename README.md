@@ -17,37 +17,48 @@ trace: report.evaluate (root)
 └── span: rule-filter
 ```
 
-- TypeScript + `@google/genai`（Gemini 直叩き、本番と一致）
+- TypeScript + `@google/genai`（Vertex AI モード、本番と一致）
 - OpenTelemetry SDK + OTLP/HTTP exporter → Langfuse
 - `Promise.all` + AsyncLocalStorageContextManager で並列 span のネスト
 
 ## セットアップ
 
-### 1. 依存インストール
+### 1. GCP の準備（一度だけ）
+
+```bash
+# 自分の GCP project で Vertex AI API を有効化
+gcloud services enable aiplatform.googleapis.com --project=<your-project>
+
+# ADC でログイン
+gcloud auth application-default login
+```
+
+### 2. 依存インストール
 
 ```bash
 pnpm install
 ```
 
-### 2. `.env` を作る
+### 3. `.env` を作る
 
 ```bash
 cp .env.example .env
 # 編集して以下を入れる
-# - GEMINI_API_KEY: https://aistudio.google.com/apikey で取得
+# - GOOGLE_CLOUD_PROJECT: 自分の GCP project ID
+# - GOOGLE_CLOUD_LOCATION: 推奨 us-central1（全モデル GA）/ 要件次第で asia-northeast1
 # - LANGFUSE_OTLP_ENDPOINT: cloud.langfuse.com or 自前 Langfuse URL
 # - LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY: Langfuse の Settings -> API Keys
 ```
 
-### 3. 実行
+### 4. 実行
 
-ローカル（tsx 直）:
+ローカル（tsx 直、ADC は ~/.config/gcloud から自動読み込み）:
 
 ```bash
 pnpm start samples/sample-1.json
 ```
 
-Docker compose:
+Docker compose（ホストの ADC ファイルを read-only でマウント）:
 
 ```bash
 docker compose up --build
@@ -101,7 +112,8 @@ src/
 
 このリポを本番 agent に移植する際:
 
-- [ ] `src/llm.ts` の Gemini 設定を本番設定（Vertex AI など）に揃える
+- [ ] `src/llm.ts` の Vertex AI 設定（project / location / model）を本番値に変更
+- [ ] 本番では ADC ではなく **Workload Identity** で認証（GKE ServiceAccount に IAM ロール付与）
 - [ ] `src/instrumentation.ts` の serviceName を本番 agent 名に変更
 - [ ] 既存の AsyncLocalStorage トレースを `tracer.startActiveSpan` に置換
 - [ ] `OTEL_SERVICE_NAME` 環境変数で本番/開発を区別
