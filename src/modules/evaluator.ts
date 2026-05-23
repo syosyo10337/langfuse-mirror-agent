@@ -164,12 +164,25 @@ export async function evaluateCategory(
       moduleSpan.setAttribute("module.category", category);
       moduleSpan.setAttribute("input.text_length", reportText.length);
 
+      moduleSpan.setAttribute(
+        "langfuse.observation.input",
+        JSON.stringify({ category, reportText }),
+      );
+
       const findings = await tracer.startActiveSpan(
         `${category}.step1.extract`,
         async (span) => {
           try {
+            span.setAttribute(
+              "langfuse.observation.input",
+              JSON.stringify({ category, reportText }),
+            );
             const result = await runExtract(llm, category, reportText);
             span.setAttribute("findings.count", result.length);
+            span.setAttribute(
+              "langfuse.observation.output",
+              JSON.stringify(result),
+            );
             return result;
           } finally {
             span.end();
@@ -181,9 +194,17 @@ export async function evaluateCategory(
         `${category}.step2.score`,
         async (span) => {
           try {
+            span.setAttribute(
+              "langfuse.observation.input",
+              JSON.stringify({ category, findings }),
+            );
             const result = await runScore(llm, category, findings);
             span.setAttribute("score", result.score);
             span.setAttribute("confidence", result.confidence);
+            span.setAttribute(
+              "langfuse.observation.output",
+              JSON.stringify(result),
+            );
             return result;
           } finally {
             span.end();
@@ -194,13 +215,20 @@ export async function evaluateCategory(
       moduleSpan.setAttribute("module.score", scoring.score);
       moduleSpan.setAttribute("module.confidence", scoring.confidence);
 
-      return {
+      const moduleResult = {
         category,
         findings,
         score: scoring.score,
         confidence: scoring.confidence,
         rationale: scoring.rationale,
       };
+
+      moduleSpan.setAttribute(
+        "langfuse.observation.output",
+        JSON.stringify(moduleResult),
+      );
+
+      return moduleResult;
     } finally {
       moduleSpan.end();
     }

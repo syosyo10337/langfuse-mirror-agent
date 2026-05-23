@@ -32,6 +32,8 @@ export async function runPipeline(
     try {
       rootSpan.setAttribute("company.name", input.companyName);
       rootSpan.setAttribute("input.text_length", input.reportText.length);
+      rootSpan.setAttribute("langfuse.trace.input", JSON.stringify(input));
+      rootSpan.setAttribute("langfuse.observation.input", JSON.stringify(input));
 
       const modules = await Promise.all(
         CATEGORIES.map((category) =>
@@ -47,9 +49,17 @@ export async function runPipeline(
         "crosscheck",
         async (span) => {
           try {
+            span.setAttribute(
+              "langfuse.observation.input",
+              JSON.stringify(modules),
+            );
             const result = crosscheckModuleResults(modules);
             span.setAttribute("variance", result.scoreVariance);
             span.setAttribute("needs_review", result.needsReview);
+            span.setAttribute(
+              "langfuse.observation.output",
+              JSON.stringify(result),
+            );
             return result;
           } finally {
             span.end();
@@ -61,6 +71,10 @@ export async function runPipeline(
         "rule-filter",
         async (span) => {
           try {
+            span.setAttribute(
+              "langfuse.observation.input",
+              JSON.stringify({ modules, crosscheck, confidenceThreshold }),
+            );
             const result = applyRuleFilter({
               modules,
               crosscheck,
@@ -69,6 +83,10 @@ export async function runPipeline(
             span.setAttribute("final_score", result.finalScore);
             span.setAttribute("needs_human_review", result.needsHumanReview);
             span.setAttribute("review_items", result.reviewItems.length);
+            span.setAttribute(
+              "langfuse.observation.output",
+              JSON.stringify(result),
+            );
             return result;
           } finally {
             span.end();
@@ -80,6 +98,11 @@ export async function runPipeline(
       rootSpan.setAttribute(
         "report.needs_human_review",
         report.needsHumanReview,
+      );
+      rootSpan.setAttribute("langfuse.trace.output", JSON.stringify(report));
+      rootSpan.setAttribute(
+        "langfuse.observation.output",
+        JSON.stringify(report),
       );
 
       return report;
