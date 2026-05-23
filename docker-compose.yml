@@ -1,0 +1,10 @@
+services:
+  mirror-agent:
+    build: .
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    volumes:
+      - ./samples:/app/samples:ro
+    command: ["pnpm", "start", "samples/sample-1.json"]
