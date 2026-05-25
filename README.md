@@ -1,35 +1,36 @@
 # langfuse-mirror-agent
 
-本番セキュリティチェックシート agent と同形の workflow pipeline を持つ、Langfuse 観測パターン習得用ミラー agent。
+本番セキュリティチェックシート agent と同形の workflow pipeline を持つ、Langfuse 観測 + Prompt Management + Dataset Evaluation 練習用ミラー agent。
 
 ## アーキテクチャ
 
+設問単位の評価フロー (`generator → critic → 条件付き revise`):
+
 ```
-trace: report.evaluate (root)
-├── span: module.access-mgmt
-│   ├── span: access-mgmt.step1.extract  (Gemini call)
-│   └── span: access-mgmt.step2.score    (Gemini call)
-├── span: module.data-protect            (parallel)
-│   ├── ...
-├── span: module.incident-resp           (parallel)
-│   ├── ...
-├── span: crosscheck
-└── span: rule-filter
+trace: checksheet.evaluate (root)
+├── module.access-mgmt
+│   ├── question.Q01
+│   │   ├── Q01.generator   (Langfuse prompt: evaluator-generator)
+│   │   ├── Q01.critic      (Langfuse prompt: evaluator-critic)
+│   │   └── Q01.revise      (conditional, critic.hasIssues=true 時のみ)
+│   └── question.Q02
+├── module.data-protect (parallel)
+├── module.incident-resp (parallel)
+├── crosscheck
+└── rule-filter
 ```
 
-- TypeScript + `@google/genai`（Vertex AI モード、本番と一致）
-- OpenTelemetry SDK + OTLP/HTTP exporter → Langfuse
+- TypeScript + `@google/genai` (Vertex AI モード)
+- OpenTelemetry SDK + OTLP/HTTP exporter → Langfuse (本番トレース)
+- Langfuse SDK で Prompt Management + Dataset / Experiment
 - `Promise.all` + AsyncLocalStorageContextManager で並列 span のネスト
 
 ## セットアップ
 
-### 1. GCP の準備（一度だけ）
+### 1. GCP 準備（一度だけ）
 
 ```bash
-# 自分の GCP project で Vertex AI API を有効化
 gcloud services enable aiplatform.googleapis.com --project=<your-project>
-
-# ADC でログイン
 gcloud auth application-default login
 ```
 
@@ -39,34 +40,72 @@ gcloud auth application-default login
 pnpm install
 ```
 
-### 3. `.env` を作る
+### 3. `.env`
 
 ```bash
 cp .env.example .env
-# 編集して以下を入れる
-# - GOOGLE_CLOUD_PROJECT: 自分の GCP project ID
-# - GOOGLE_CLOUD_LOCATION: 推奨 us-central1（全モデル GA）/ 要件次第で asia-northeast1
-# - LANGFUSE_OTLP_ENDPOINT: cloud.langfuse.com or 自前 Langfuse URL
-# - LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY: Langfuse の Settings -> API Keys
+# GOOGLE_CLOUD_PROJECT, LANGFUSE_BASE_URL, PUBLIC_KEY, SECRET_KEY を実値に
 ```
 
-### 4. 実行
+### 4. Langfuse へ初期 prompt を push（一度だけ）
 
-ローカル（tsx 直、ADC は ~/.config/gcloud から自動読み込み）:
+```bash
+pnpm seed:prompts
+```
+
+これで Langfuse UI の Prompts に `evaluator-generator` と `evaluator-critic` が作成され、`production` label が付く。以降は UI から自由に編集可能（コード変更不要、deploy 不要、label 切替で rollout）。
+
+### 5. 実行
 
 ```bash
 pnpm start samples/sample-1.json
 ```
 
-Docker compose（ホストの ADC ファイルを read-only でマウント）:
+Langfuse UI → Tracing で `checksheet.evaluate` が見える。各 LLM span は `langfuse.prompt.name` / `langfuse.prompt.version` 属性で Langfuse Prompt にリンクされ、prompt 詳細画面から該当 trace を逆引きできる。
+
+## Dataset / Experiment（回帰評価）
+
+prompt parts を input にした dataset を作って、prompt version の品質回帰を検出する。
+
+### 1. dataset を作成
 
 ```bash
-docker compose up --build
+pnpm seed:dataset
 ```
 
-### 4. Langfuse UI で trace 確認
+`samples/dataset-prompt-parts.json` を読み込んで Langfuse Datasets に `evaluator-prompt-parts-v1` として登録される。各 item は:
 
-ブラウザで Langfuse UI → Tracing → `report.evaluate` という名前の trace が出ているか確認。
+- `input`: `{ question_prompt, rubric, report_text }` (本番では DB 再構築済みの markdown blocks)
+- `expectedOutput`: `{ score, confidence_min, findings_must_include_any }` (expert ラベル)
+- `metadata`: `{ labeled_by, labeled_at, comment }`
+
+### 2. experiment 実行
+
+```bash
+pnpm run:dataset                          # auto-generated run name
+pnpm run:dataset -- v3-improved-prompt    # 任意の run 名
+```
+
+各 dataset item に対して:
+
+1. Langfuse から **現 production prompt** を fetch (label で resolve)
+2. dataset の `input` を prompt template に compile して LLM 呼び出し
+3. Langfuse に trace + generation span を残す (prompt version を link)
+4. expected との比較で `score_match_within_1` / `expected_keywords_present` を score として attach
+5. dataset item に link → Experiment として集計
+
+Langfuse UI → Datasets → `evaluator-prompt-parts-v1` → Runs で複数 experiment の比較が見える。**prompt v2 → v3 で全体改善したが特定 item で regression** のような分析が可能。
+
+### 3. prompt 改善ワークフロー
+
+```
+1. dev:    Langfuse UI で prompt edit → 新 version save → staging label
+2. dev:    pnpm run:dataset (LANGFUSE_PROMPT_LABEL=staging で実行)
+3. expert: Langfuse UI で staging 結果の trace を annotate
+4. dev:    Comparison View で staging vs production の score 差を分析
+5a. OK:    production label を新 version へ切替 (本番 5 秒で rollout)
+5b. NG:    prompt を改善して v 上げ → 再ループ
+```
 
 ## テスト
 
@@ -74,48 +113,56 @@ docker compose up --build
 pnpm test
 ```
 
-18 のユニットテスト（ruleFilter / crosscheck / evaluator / pipeline）が走る。LLM はモックなので API key 不要。
+26 のユニットテスト（ruleFilter / crosscheck / evaluator / pipeline / promptProvider）が走る。LLM と Langfuse はモックなので API key 不要。
 
 ## ファイル構成
 
 ```
 src/
-├── types.ts                # 共有型
-├── llm.ts                  # Gemini wrapper (実装は LLMClient interface に準拠)
-├── instrumentation.ts      # OTel SDK + Langfuse OTLP exporter
-├── modules/evaluator.ts    # category-parameterized evaluator (A/B/C 共通)
-├── crosscheck.ts           # 3 モジュール結果の整合性チェック
-├── ruleFilter.ts           # 信頼度しきい値による要レビュー判定
-├── pipeline.ts             # workflow orchestration
-└── main.ts                 # CLI entry
+├── types.ts                       # 共有型 (Question, ChecksheetInput 等)
+├── llm.ts                         # Vertex AI Gemini wrapper
+├── instrumentation.ts             # OTel SDK + Langfuse OTLP exporter
+├── prompts/
+│   ├── templates.ts               # fallback 文字列と PROMPT_NAMES 定数
+│   └── promptProvider.ts          # StaticPromptProvider / LangfusePromptProvider
+├── modules/evaluator.ts           # 設問単位 generator → critic → revise
+├── crosscheck.ts                  # module aggregate の整合性
+├── ruleFilter.ts                  # 信頼度 + revised flag による要レビュー判定
+├── pipeline.ts                    # workflow orchestration
+└── main.ts                        # CLI entry
+
+scripts/
+├── seed-prompts.ts                # Langfuse Prompts に初期 push
+├── seed-dataset.ts                # samples を Langfuse Dataset に push
+└── run-dataset.ts                 # dataset experiment runner
+
+samples/
+├── sample-1.json                  # フル checksheet 入力
+├── sample-2.json                  # 記述薄め (revise が発火しやすい)
+└── dataset-prompt-parts.json      # dataset item 用 (prompt parts + expected)
 ```
 
 ## 学習ポイント
 
-1. **AsyncLocalStorage で span context が伝搬する仕組み**
-   - `src/instrumentation.ts` の `AsyncLocalStorageContextManager` がキー
-   - これが本番 agent の自前 AsyncLocalStorage 実装と思想が一致
+1. **AsyncLocalStorage で span context が伝搬する仕組み**: `src/instrumentation.ts` の `AsyncLocalStorageContextManager`。本番 agent の自前トレース実装と思想が一致
 
-2. **並列実行と span のネスト**
-   - `src/pipeline.ts` の `Promise.all` で 3 モジュール並列起動
-   - 各モジュールの span は parent (`report.evaluate`) を保持しつつ独立して走る
+2. **並列実行と span のネスト**: `Promise.all` で設問単位並列、各 span は parent (`checksheet.evaluate`) を保持しつつ独立して走る
 
-3. **LLM 抽象化（Dependency Inversion）**
-   - `LLMClient` interface に対してテストはモック、本番は Gemini 実装
-   - 将来 Vertex AI への切替も interface 一致で済む
+3. **Dependency Inversion**: `LLMClient` / `PromptProvider` interface で LLM と prompt を抽象化、tests でモック・本番で実物
 
-4. **OTel exporter 失敗時の挙動**
-   - `BatchSpanProcessor` + `timeoutMillis: 5000` で本番 hot path に impact を出さない設計
-   - 試しに `LANGFUSE_OTLP_ENDPOINT` を間違った値にして実行 → エラーが出ても pipeline は完走することを確認
+4. **Generator-Critic ループ**: critic が `hasIssues=true` を返した場合のみ revise（追加 LLM call）→ trace に条件分岐が可視化
+
+5. **Prompt Management 統合**: prompt template は Langfuse、変数値（再構築済み prompt parts）はコード → expert は UI で表現編集、dev は構造変更のみ担当
+
+6. **Dataset-based regression eval**: dataset item の input に prompt parts を入れ、reconstruction ロジックをバイパスして純粋な LLM 挙動だけ評価
 
 ## 本番への移植チェックリスト
 
-このリポを本番 agent に移植する際:
-
 - [ ] `src/llm.ts` の Vertex AI 設定（project / location / model）を本番値に変更
-- [ ] 本番では ADC ではなく **Workload Identity** で認証（GKE ServiceAccount に IAM ロール付与）
-- [ ] `src/instrumentation.ts` の serviceName を本番 agent 名に変更
+- [ ] 本番では ADC ではなく **Workload Identity** で認証（GKE ServiceAccount → IAM）
+- [ ] `src/instrumentation.ts` の serviceName を本番 agent 名に
 - [ ] 既存の AsyncLocalStorage トレースを `tracer.startActiveSpan` に置換
-- [ ] `OTEL_SERVICE_NAME` 環境変数で本番/開発を区別
-- [ ] `LANGFUSE_OTLP_ENDPOINT` を本番 Langfuse URL に
-- [ ] PII サニタイズ（本番データに含まれる可能性がある情報の masking）
+- [ ] `LANGFUSE_BASE_URL` を本番 self-host URL に
+- [ ] `pnpm seed:prompts` を本番 Langfuse 環境で実行（または UI から直接作成）
+- [ ] PII サニタイズ（本番データに意図せぬ情報が含まれる可能性に対応）
+- [ ] **prompt 変数名を本番に合わせる**: `target_question_block`, `related_questions_block` 等（DB 再構築側の変数命名と一致させる）

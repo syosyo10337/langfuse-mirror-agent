@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { argv, env } from "node:process";
 import { config as loadEnv } from "dotenv";
+import { Langfuse } from "langfuse";
 import { initInstrumentation } from "./instrumentation.js";
 import { createVertexAIClient } from "./llm.js";
 import { runPipeline } from "./pipeline.js";
+import { LangfusePromptProvider } from "./prompts/promptProvider.js";
 import type { ChecksheetInput } from "./types.js";
 
 loadEnv();
@@ -41,10 +43,21 @@ const main = async () => {
     model: env.GEMINI_MODEL ?? "gemini-2.0-flash-001",
   });
 
+  const langfuse = new Langfuse({
+    publicKey: required("LANGFUSE_PUBLIC_KEY"),
+    secretKey: required("LANGFUSE_SECRET_KEY"),
+    baseUrl: baseUrl,
+  });
+  const prompts = new LangfusePromptProvider(
+    langfuse,
+    env.LANGFUSE_PROMPT_LABEL ?? "production",
+  );
+
   try {
     console.log(`Evaluating ${input.companyName}...`);
     const report = await runPipeline({
       llm,
+      prompts,
       input,
       confidenceThreshold: 0.6,
     });
@@ -87,6 +100,7 @@ const main = async () => {
   } finally {
     console.log("\nFlushing traces to Langfuse...");
     await shutdown();
+    await langfuse.shutdownAsync();
     console.log("Done.");
   }
 };

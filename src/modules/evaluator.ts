@@ -1,4 +1,5 @@
 import { trace } from "@opentelemetry/api";
+import type { PromptProvider } from "../prompts/promptProvider.js";
 import type {
   CriticOutput,
   ExtractedFinding,
@@ -114,72 +115,24 @@ const normalizeCritic = (raw: string): CriticOutput => {
   };
 };
 
-const runGenerator = async (
-  llm: LLMClient,
-  question: Question,
-  reportText: string,
-  previousAttempt?: GeneratorOutput,
-  criticFeedback?: string,
-): Promise<GeneratorOutput> => {
-  const systemPrompt = [
-    "あなたはセキュリティチェックシート評価者です。",
-    `設問: ${question.prompt}`,
-    `スコアリング基準: ${question.rubric}`,
-    "レポートから関連記述を抽出し、1-5 でスコアリングし、confidence と rationale を返してください。",
-    "JSON で返却。",
-  ]
-    .concat(
-      previousAttempt && criticFeedback
-        ? [
-            "",
-            "前回の評価:",
-            JSON.stringify(previousAttempt),
-            "",
-            "Critic からの指摘:",
-            criticFeedback,
-            "",
-            "指摘を反映して再評価してください。",
-          ]
-        : [],
-    )
-    .join("\n");
-
-  const raw = await llm.chat({
-    systemPrompt,
-    userPrompt: reportText,
-    responseSchema: GENERATOR_SCHEMA,
-  });
-
-  return normalizeGenerator(raw);
-};
-
-const runCritic = async (
-  llm: LLMClient,
-  question: Question,
-  candidate: GeneratorOutput,
-): Promise<CriticOutput> => {
-  const systemPrompt = [
-    "あなたはセキュリティ評価のレビュアーです。以下の評価をレビューし、問題があれば指摘してください。",
-    `設問: ${question.prompt}`,
-    `基準: ${question.rubric}`,
-    "観点: (1) 評価対象の記述が rubric と整合 (2) score と findings の不一致 (3) confidence が高すぎる/低すぎる",
-    "問題があれば hasIssues=true、無ければ false。feedback には具体的な指摘を 1-2 文で。",
-    "JSON で返却。",
+const buildReviseContext = (
+  previousAttempt: GeneratorOutput,
+  criticFeedback: string,
+): string =>
+  [
+    "",
+    "前回の評価:",
+    JSON.stringify(previousAttempt),
+    "",
+    "Critic からの指摘:",
+    criticFeedback,
+    "",
+    "指摘を反映して再評価してください。",
   ].join("\n");
-
-  const userPrompt = JSON.stringify(candidate);
-
-  const raw = await llm.chat({
-    systemPrompt,
-    userPrompt,
-    responseSchema: CRITIC_SCHEMA,
-  });
-
-  return normalizeCritic(raw);
-};
 
 export type EvaluateQuestionInput = {
   llm: LLMClient;
+  prompts: PromptProvider;
   question: Question;
   reportText: string;
 };
@@ -187,7 +140,7 @@ export type EvaluateQuestionInput = {
 export async function evaluateQuestion(
   input: EvaluateQuestionInput,
 ): Promise<QuestionResult> {
-  const { llm, question, reportText } = input;
+  const { llm, prompts, question, reportText } = input;
 
   return tracer.startActiveSpan(`question.${question.id}`, async (qSpan) => {
     try {
@@ -198,15 +151,30 @@ export async function evaluateQuestion(
         JSON.stringify({ question, reportText }),
       );
 
+      const generatorTpl = await prompts.getGenerator();
+      const criticTpl = await prompts.getCritic();
+
       const initial = await tracer.startActiveSpan(
         `${question.id}.generator`,
         async (span) => {
           try {
+            const systemPrompt = generatorTpl.compile({
+              question_prompt: question.prompt,
+              rubric: question.rubric,
+              additional_context: "",
+            });
+            span.setAttribute("langfuse.prompt.name", generatorTpl.name);
+            span.setAttribute("langfuse.prompt.version", generatorTpl.version);
             span.setAttribute(
               "langfuse.observation.input",
               JSON.stringify({ question, reportText }),
             );
-            const result = await runGenerator(llm, question, reportText);
+            const raw = await llm.chat({
+              systemPrompt,
+              userPrompt: reportText,
+              responseSchema: GENERATOR_SCHEMA,
+            });
+            const result = normalizeGenerator(raw);
             span.setAttribute(
               "langfuse.observation.output",
               JSON.stringify(result),
@@ -222,11 +190,22 @@ export async function evaluateQuestion(
         `${question.id}.critic`,
         async (span) => {
           try {
+            const systemPrompt = criticTpl.compile({
+              question_prompt: question.prompt,
+              rubric: question.rubric,
+            });
+            span.setAttribute("langfuse.prompt.name", criticTpl.name);
+            span.setAttribute("langfuse.prompt.version", criticTpl.version);
             span.setAttribute(
               "langfuse.observation.input",
               JSON.stringify(initial),
             );
-            const result = await runCritic(llm, question, initial);
+            const raw = await llm.chat({
+              systemPrompt,
+              userPrompt: JSON.stringify(initial),
+              responseSchema: CRITIC_SCHEMA,
+            });
+            const result = normalizeCritic(raw);
             span.setAttribute(
               "langfuse.observation.output",
               JSON.stringify(result),
@@ -249,6 +228,17 @@ export async function evaluateQuestion(
           `${question.id}.revise`,
           async (span) => {
             try {
+              const reviseContext = buildReviseContext(initial, critic.feedback);
+              const systemPrompt = generatorTpl.compile({
+                question_prompt: question.prompt,
+                rubric: question.rubric,
+                additional_context: reviseContext,
+              });
+              span.setAttribute("langfuse.prompt.name", generatorTpl.name);
+              span.setAttribute(
+                "langfuse.prompt.version",
+                generatorTpl.version,
+              );
               span.setAttribute(
                 "langfuse.observation.input",
                 JSON.stringify({
@@ -256,13 +246,12 @@ export async function evaluateQuestion(
                   criticFeedback: critic.feedback,
                 }),
               );
-              const result = await runGenerator(
-                llm,
-                question,
-                reportText,
-                initial,
-                critic.feedback,
-              );
+              const raw = await llm.chat({
+                systemPrompt,
+                userPrompt: reportText,
+                responseSchema: GENERATOR_SCHEMA,
+              });
+              const result = normalizeGenerator(raw);
               span.setAttribute(
                 "langfuse.observation.output",
                 JSON.stringify(result),

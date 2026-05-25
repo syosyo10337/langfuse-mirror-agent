@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { evaluateQuestion } from "../modules/evaluator.js";
+import { StaticPromptProvider } from "../prompts/promptProvider.js";
 import type { LLMClient, Question } from "../types.js";
+
+const prompts = new StaticPromptProvider();
 
 const sampleQuestion: Question = {
   id: "Q01",
@@ -38,6 +41,7 @@ describe("evaluateQuestion", () => {
 
     const result = await evaluateQuestion({
       llm,
+      prompts,
       question: sampleQuestion,
       reportText,
     });
@@ -71,6 +75,7 @@ describe("evaluateQuestion", () => {
 
     const result = await evaluateQuestion({
       llm,
+      prompts,
       question: sampleQuestion,
       reportText,
     });
@@ -94,6 +99,7 @@ describe("evaluateQuestion", () => {
 
     const result = await evaluateQuestion({
       llm,
+      prompts,
       question: sampleQuestion,
       reportText,
     });
@@ -109,6 +115,7 @@ describe("evaluateQuestion", () => {
 
     const result = await evaluateQuestion({
       llm,
+      prompts,
       question: sampleQuestion,
       reportText,
     });
@@ -123,6 +130,7 @@ describe("evaluateQuestion", () => {
 
     const result = await evaluateQuestion({
       llm,
+      prompts,
       question: sampleQuestion,
       reportText,
     });

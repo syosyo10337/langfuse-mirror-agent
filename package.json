@@ -8,7 +8,10 @@
     "start": "tsx src/main.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "seed:prompts": "tsx scripts/seed-prompts.ts",
+    "seed:dataset": "tsx scripts/seed-dataset.ts",
+    "run:dataset": "tsx scripts/run-dataset.ts"
   },
   "dependencies": {
     "@google/genai": "^0.7.0",
@@ -19,7 +22,8 @@
     "@opentelemetry/sdk-trace-base": "^1.27.0",
     "@opentelemetry/sdk-trace-node": "^1.27.0",
     "@opentelemetry/semantic-conventions": "^1.27.0",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "langfuse": "^3.38.20"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",

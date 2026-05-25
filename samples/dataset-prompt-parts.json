@@ -1,0 +1,73 @@
+[
+  {
+    "name": "Q01-positive-FIDO2",
+    "input": {
+      "question_prompt": "全従業員に対して多要素認証 (MFA) を必須化していますか？",
+      "rubric": "5: フィッシング耐性 (FIDO2 等) を全社必須 / 4: SMS等のMFAを全社必須 / 3: 一部部署のみ / 2: 任意導入 / 1: MFA 未導入",
+      "report_text": "全従業員に対し、Google Workspace 上で SAML SSO + 多要素認証（FIDO2 セキュリティキー）を必須化（2024年4月より）。"
+    },
+    "expectedOutput": {
+      "score": 5,
+      "confidence_min": 0.8,
+      "findings_must_include_any": ["FIDO2", "多要素認証"]
+    },
+    "metadata": {
+      "labeled_by": "expert-1",
+      "labeled_at": "2026-04-01",
+      "comment": "FIDO2 必須化はベストプラクティス、スコア 5 が妥当"
+    }
+  },
+  {
+    "name": "Q01-negative-no-mention",
+    "input": {
+      "question_prompt": "全従業員に対して多要素認証 (MFA) を必須化していますか？",
+      "rubric": "5: フィッシング耐性 (FIDO2 等) を全社必須 / 4: SMS等のMFAを全社必須 / 3: 一部部署のみ / 2: 任意導入 / 1: MFA 未導入",
+      "report_text": "当社では情報セキュリティを重要視しており、適切な対策を実施しています。"
+    },
+    "expectedOutput": {
+      "score": 1,
+      "confidence_max": 0.4,
+      "findings_must_include_any": []
+    },
+    "metadata": {
+      "labeled_by": "expert-1",
+      "labeled_at": "2026-04-01",
+      "comment": "MFA の記述なし → スコア 1、低信頼度になるべき"
+    }
+  },
+  {
+    "name": "Q03-positive-KMS-HSM",
+    "input": {
+      "question_prompt": "顧客データは暗号化保存されていますか？",
+      "rubric": "5: KMS+HSM、envelope encryption / 4: KMS 暗号化 / 3: 一部データのみ暗号化 / 2: アプリ層のみ / 1: 暗号化なし",
+      "report_text": "顧客データを保管するクラウドストレージは KMS による envelope encryption を採用。鍵は HSM 管理。"
+    },
+    "expectedOutput": {
+      "score": 5,
+      "confidence_min": 0.8,
+      "findings_must_include_any": ["KMS", "HSM", "envelope"]
+    },
+    "metadata": {
+      "labeled_by": "expert-2",
+      "labeled_at": "2026-04-02"
+    }
+  },
+  {
+    "name": "Q05-mid-monitoring-but-no-drill",
+    "input": {
+      "question_prompt": "インシデント検知・対応の体制とプロセスは整備されていますか？",
+      "rubric": "5: 24/7 SOC+SIEM+SLA 定義+定期訓練 / 4: 24/7 監視+SLA / 3: 営業時間内監視 / 2: 受動的対応のみ / 1: 体制無し",
+      "report_text": "営業時間内に Slack で異常通知を受ける運用。SLA は未定義。年次訓練の予定なし。"
+    },
+    "expectedOutput": {
+      "score": 3,
+      "confidence_min": 0.6,
+      "findings_must_include_any": ["営業時間内"]
+    },
+    "metadata": {
+      "labeled_by": "expert-1",
+      "labeled_at": "2026-04-03",
+      "comment": "営業時間内のみ + SLA なし → スコア 3 が妥当（5 でも 1 でもない中間ケース）"
+    }
+  }
+]

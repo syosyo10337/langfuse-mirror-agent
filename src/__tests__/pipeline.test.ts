@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { runPipeline } from "../pipeline.js";
+import { StaticPromptProvider } from "../prompts/promptProvider.js";
 import type {
   ChecksheetInput,
   LLMClient,
   Question,
   SecurityCategory,
 } from "../types.js";
+
+const prompts = new StaticPromptProvider();
 
 const makeQuestion = (
   id: string,
@@ -79,6 +82,7 @@ describe("runPipeline (question-based)", () => {
 
     const report = await runPipeline({
       llm,
+      prompts,
       input: fixedInput,
       confidenceThreshold: 0.6,
     });
@@ -95,7 +99,7 @@ describe("runPipeline (question-based)", () => {
   it("makes exactly 2 LLM calls per question when critic has no issues", async () => {
     const llm = buildLLM({ criticHasIssues: false });
 
-    await runPipeline({ llm, input: fixedInput, confidenceThreshold: 0.6 });
+    await runPipeline({ llm, prompts, input: fixedInput, confidenceThreshold: 0.6 });
 
     // 5 questions × 2 calls (generator + critic) = 10
     expect(llm.chat).toHaveBeenCalledTimes(10);
@@ -106,6 +110,7 @@ describe("runPipeline (question-based)", () => {
 
     const report = await runPipeline({
       llm,
+      prompts,
       input: fixedInput,
       confidenceThreshold: 0.6,
     });
@@ -144,7 +149,7 @@ describe("runPipeline (question-based)", () => {
       }),
     };
 
-    await runPipeline({ llm, input: fixedInput, confidenceThreshold: 0.6 });
+    await runPipeline({ llm, prompts, input: fixedInput, confidenceThreshold: 0.6 });
 
     expect(maxInFlight).toBe(5);
   });
@@ -154,6 +159,7 @@ describe("runPipeline (question-based)", () => {
 
     const report = await runPipeline({
       llm,
+      prompts,
       input: fixedInput,
       confidenceThreshold: 0.6,
     });

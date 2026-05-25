@@ -1,6 +1,7 @@
 import { trace } from "@opentelemetry/api";
 import { crosscheckModuleResults } from "./crosscheck.js";
 import { evaluateQuestion } from "./modules/evaluator.js";
+import type { PromptProvider } from "./prompts/promptProvider.js";
 import { applyRuleFilter } from "./ruleFilter.js";
 import type {
   ChecksheetInput,
@@ -22,6 +23,7 @@ const CATEGORIES: SecurityCategory[] = [
 
 export type RunPipelineInput = {
   llm: LLMClient;
+  prompts: PromptProvider;
   input: ChecksheetInput;
   confidenceThreshold: number;
 };
@@ -56,7 +58,7 @@ const aggregateModule = (
 export async function runPipeline(
   args: RunPipelineInput,
 ): Promise<FilteredReport> {
-  const { llm, input, confidenceThreshold } = args;
+  const { llm, prompts, input, confidenceThreshold } = args;
 
   return tracer.startActiveSpan("checksheet.evaluate", async (rootSpan) => {
     try {
@@ -87,6 +89,7 @@ export async function runPipeline(
                   questions.map((q) =>
                     evaluateQuestion({
                       llm,
+                      prompts,
                       question: q,
                       reportText: input.reportText,
                     }),
