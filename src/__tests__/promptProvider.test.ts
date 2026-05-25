@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { StaticPromptProvider } from "../prompts/promptProvider.js";
+import {
+  StaticPromptProvider,
+  parseModelConfig,
+} from "../prompts/promptProvider.js";
 
 describe("StaticPromptProvider", () => {
   it("returns generator template with sentinel version 0", async () => {
@@ -51,5 +54,67 @@ describe("StaticPromptProvider", () => {
       additional_context: "ADD",
     });
     expect(result).toContain("ADD");
+  });
+
+  it("exposes config as an object (default empty)", async () => {
+    const provider = new StaticPromptProvider();
+    const tpl = await provider.getGenerator();
+    expect(tpl.config).toBeDefined();
+    expect(typeof tpl.config).toBe("object");
+  });
+
+  it("accepts custom config for generator via constructor", async () => {
+    const provider = new StaticPromptProvider({
+      generatorConfig: { model: "gemini-2.5-pro", temperature: 0 },
+    });
+    const tpl = await provider.getGenerator();
+    expect(tpl.config).toEqual({ model: "gemini-2.5-pro", temperature: 0 });
+  });
+});
+
+describe("parseModelConfig", () => {
+  it("returns empty for non-object input", () => {
+    expect(parseModelConfig(null)).toEqual({});
+    expect(parseModelConfig(undefined)).toEqual({});
+    expect(parseModelConfig("string")).toEqual({});
+    expect(parseModelConfig(42)).toEqual({});
+  });
+
+  it("extracts model, temperature, topP, maxOutputTokens", () => {
+    expect(
+      parseModelConfig({
+        model: "gemini-2.5-flash",
+        temperature: 0.3,
+        topP: 0.9,
+        maxOutputTokens: 1024,
+      }),
+    ).toEqual({
+      model: "gemini-2.5-flash",
+      temperature: 0.3,
+      topP: 0.9,
+      maxOutputTokens: 1024,
+    });
+  });
+
+  it("ignores wrong types", () => {
+    expect(
+      parseModelConfig({
+        model: 123,
+        temperature: "0.2",
+        unknown_field: true,
+      }),
+    ).toEqual({});
+  });
+
+  it("supports legacy field names (max_tokens, top_p)", () => {
+    expect(
+      parseModelConfig({
+        max_tokens: 512,
+        top_p: 0.8,
+      }),
+    ).toEqual({
+      topP: 0.8,
+      maxOutputTokens: 512,
+    });
   });
 });

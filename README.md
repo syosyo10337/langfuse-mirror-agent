@@ -154,7 +154,12 @@ samples/
 
 5. **Prompt Management 統合**: prompt template は Langfuse、変数値（再構築済み prompt parts）はコード → expert は UI で表現編集、dev は構造変更のみ担当
 
-6. **Dataset-based regression eval**: dataset item の input に prompt parts を入れ、reconstruction ロジックをバイパスして純粋な LLM 挙動だけ評価
+6. **Prompt Config による model/temperature override**: Langfuse Prompt の "Config" 欄に
+   `{ "model": "gemini-2.5-pro", "temperature": 0 }` のような JSON を入れると、
+   その prompt を使う LLM 呼び出しがその設定で実行される。expert はコード触らずに
+   モデル選定・温度調整ができる。
+
+7. **Dataset-based regression eval**: dataset item の input に prompt parts を入れ、reconstruction ロジックをバイパスして純粋な LLM 挙動だけ評価
 
 ## 本番への移植チェックリスト
 

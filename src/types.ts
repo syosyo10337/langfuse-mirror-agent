@@ -73,10 +73,23 @@ export type ChecksheetInput = {
   questions: Question[];
 };
 
+/**
+ * LLM 呼び出し時に prompt config (Langfuse Prompts の "Config" 欄) から
+ * override 可能なモデル設定。すべて optional で、未指定なら llm client の
+ * 既定値が使われる。
+ */
+export type LLMModelConfig = {
+  model?: string;
+  temperature?: number;
+  topP?: number;
+  maxOutputTokens?: number;
+};
+
 export type LLMClient = {
   chat: (params: {
     systemPrompt: string;
     userPrompt: string;
     responseSchema?: object;
+    modelConfig?: LLMModelConfig;
   }) => Promise<string>;
 };

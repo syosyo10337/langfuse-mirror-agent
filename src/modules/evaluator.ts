@@ -1,5 +1,8 @@
 import { trace } from "@opentelemetry/api";
-import type { PromptProvider } from "../prompts/promptProvider.js";
+import {
+  parseModelConfig,
+  type PromptProvider,
+} from "../prompts/promptProvider.js";
 import type {
   CriticOutput,
   ExtractedFinding,
@@ -153,6 +156,8 @@ export async function evaluateQuestion(
 
       const generatorTpl = await prompts.getGenerator();
       const criticTpl = await prompts.getCritic();
+      const generatorModelConfig = parseModelConfig(generatorTpl.config);
+      const criticModelConfig = parseModelConfig(criticTpl.config);
 
       const initial = await tracer.startActiveSpan(
         `${question.id}.generator`,
@@ -173,6 +178,7 @@ export async function evaluateQuestion(
               systemPrompt,
               userPrompt: reportText,
               responseSchema: GENERATOR_SCHEMA,
+              modelConfig: generatorModelConfig,
             });
             const result = normalizeGenerator(raw);
             span.setAttribute(
@@ -204,6 +210,7 @@ export async function evaluateQuestion(
               systemPrompt,
               userPrompt: JSON.stringify(initial),
               responseSchema: CRITIC_SCHEMA,
+              modelConfig: criticModelConfig,
             });
             const result = normalizeCritic(raw);
             span.setAttribute(
@@ -250,6 +257,7 @@ export async function evaluateQuestion(
                 systemPrompt,
                 userPrompt: reportText,
                 responseSchema: GENERATOR_SCHEMA,
+                modelConfig: generatorModelConfig,
               });
               const result = normalizeGenerator(raw);
               span.setAttribute(

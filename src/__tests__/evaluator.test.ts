@@ -139,4 +139,106 @@ describe("evaluateQuestion", () => {
     expect(result.score).toBeLessThanOrEqual(5);
     expect(result.confidence).toBeLessThanOrEqual(0.2);
   });
+
+  it("forwards prompt config to LLM as modelConfig (generator and critic)", async () => {
+    const promptsWithConfig = new StaticPromptProvider({
+      generatorConfig: { model: "gemini-2.5-pro", temperature: 0.4 },
+      criticConfig: { model: "gemini-2.5-flash", temperature: 0 },
+    });
+
+    type RecordedCall = {
+      systemPrompt: string;
+      modelConfig: { model?: string; temperature?: number } | undefined;
+    };
+    const calls: RecordedCall[] = [];
+    const llm: LLMClient = {
+      chat: vi.fn(async (params) => {
+        calls.push({
+          systemPrompt: params.systemPrompt,
+          modelConfig: params.modelConfig,
+        });
+        // 1 回目 = generator, 2 回目 = critic (issues なし)
+        if (calls.length === 1) {
+          return JSON.stringify({
+            findings: [],
+            score: 4,
+            confidence: 0.9,
+            rationale: "",
+          });
+        }
+        return JSON.stringify({ hasIssues: false, feedback: "" });
+      }),
+    };
+
+    await evaluateQuestion({
+      llm,
+      prompts: promptsWithConfig,
+      question: sampleQuestion,
+      reportText,
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].modelConfig).toEqual({
+      model: "gemini-2.5-pro",
+      temperature: 0.4,
+    });
+    expect(calls[1].modelConfig).toEqual({
+      model: "gemini-2.5-flash",
+      temperature: 0,
+    });
+  });
+
+  it("propagates generator config also to revise call", async () => {
+    const promptsWithConfig = new StaticPromptProvider({
+      generatorConfig: { model: "gemini-2.5-pro", temperature: 0.7 },
+      criticConfig: {},
+    });
+
+    const modelConfigPerCall: Array<unknown> = [];
+    let callIdx = 0;
+    const llm: LLMClient = {
+      chat: vi.fn(async (params) => {
+        modelConfigPerCall.push(params.modelConfig);
+        callIdx += 1;
+        if (callIdx === 1) {
+          // initial generator
+          return JSON.stringify({
+            findings: [],
+            score: 5,
+            confidence: 0.9,
+            rationale: "",
+          });
+        }
+        if (callIdx === 2) {
+          // critic flags issues
+          return JSON.stringify({ hasIssues: true, feedback: "要再評価" });
+        }
+        // revise
+        return JSON.stringify({
+          findings: [],
+          score: 3,
+          confidence: 0.6,
+          rationale: "revised",
+        });
+      }),
+    };
+
+    await evaluateQuestion({
+      llm,
+      prompts: promptsWithConfig,
+      question: sampleQuestion,
+      reportText,
+    });
+
+    expect(modelConfigPerCall).toHaveLength(3);
+    expect(modelConfigPerCall[0]).toEqual({
+      model: "gemini-2.5-pro",
+      temperature: 0.7,
+    });
+    // revise も generator の config を使う
+    expect(modelConfigPerCall[2]).toEqual({
+      model: "gemini-2.5-pro",
+      temperature: 0.7,
+    });
+  });
 });
